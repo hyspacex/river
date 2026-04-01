@@ -1,6 +1,8 @@
-# Reverse-engineering notes from the uploaded CLI source
+# Reverse-engineering notes
 
-The uploaded source appears to be the Claude Code CLI codebase. The most important files for architectural understanding were:
+This file captures the architectural lessons that shaped River. It is background material, not API reference. For current runtime behavior, see the [runtime guide](./runtime-guide.md).
+
+The original source studied for this repo appeared to be the Claude Code CLI codebase. The most useful files for architectural understanding were:
 
 - `src/Tool.ts`
 - `src/tools.ts`
@@ -20,6 +22,7 @@ The uploaded source appears to be the Claude Code CLI codebase. The most importa
 ## Key takeaways
 
 ### Tool contract
+
 The source tool contract is not just `execute(input)`. It also carries:
 
 - enablement gates
@@ -32,21 +35,26 @@ The source tool contract is not just `execute(input)`. It also carries:
 - interrupt behavior
 - deferral/lazy-loading hints
 
-That is why the minimal framework keeps metadata-rich tools.
+That is why River keeps metadata-rich tools.
 
 ### Deterministic tool pool assembly
+
 The source centralizes tool assembly, permission filtering, and dedupe in one place. It also sorts tools to keep prompt caching stable. That is why `ToolRegistry` returns tools in name order and keeps built-ins deterministic.
 
 ### Lazy tool loading
-The source uses a `ToolSearchTool` that returns full schemas only when needed. That is why the minimal framework bakes in `tool.search` and supports `deferred` tools.
+
+The source uses a `ToolSearchTool` that returns full schemas only when needed. That is why River bakes in `tool.search` and supports `deferred` tools.
 
 ### Prompt architecture
+
 The source splits its prompt into stable sections and dynamic sections with an explicit boundary. That is why `PromptBuilder` does the same.
 
 ### Transcript normalization
-The source does not send its raw message array to the model. It normalizes heavily. The small framework keeps a reduced version of that idea in `messages.js` and `context.js`.
+
+The source does not send its raw message array to the model. It normalizes heavily. River keeps a reduced version of that idea in `messages.js` and `context.js`.
 
 ### Layered context management
+
 The source uses several layers:
 
 1. Persist very large tool results
@@ -54,17 +62,19 @@ The source uses several layers:
 3. Micro-compact older tool results
 4. Summarize old conversation
 
-The minimal framework keeps the same layered order.
+River keeps the same layered order.
 
 ### Recovery paths
-The source has explicit, bounded recovery logic for prompt overflow and max output token issues. The small framework preserves that as a `RecoveryManager`.
+
+The source has explicit, bounded recovery logic for prompt overflow and max output token issues. River preserves that as a `RecoveryManager`.
 
 ### Session lifecycle vs UI
-The source separates session state (`QueryEngine`) from UI concerns. The small framework follows that pattern by streaming events from `AgentEngine` instead of embedding a UI.
+
+The source separates session state (`QueryEngine`) from UI concerns. River follows that pattern by streaming events from `AgentEngine` instead of embedding a UI.
 
 ## Distilled design rules
 
-These are the rules that seem most worth carrying forward into a generic framework:
+These are the rules that felt most worth carrying forward into a generic framework:
 
 1. Prefer invariants over cleverness.
 2. Keep the tool layer metadata-rich.
@@ -90,4 +100,6 @@ Those should remain outer layers, not part of the minimal core.
 
 ## Provider adapter note
 
-Adding a real provider confirmed another important design lesson: provider adapters should normalize transcript shape and stop reasons at the boundary instead of leaking provider-specific quirks into the core loop. Bedrock, for example, separates `system` prompts from conversation messages, folds tool results into `user` messages, and restricts tool names to a narrower pattern than the framework uses internally. Those mismatches belong in the adapter, not in `AgentEngine`.
+Adding a real provider confirmed another important design lesson: provider adapters should normalize transcript shape and stop reasons at the boundary instead of leaking provider-specific quirks into the core loop. Bedrock, for example, separates `system` prompts from conversation messages, folds tool results into `user` messages, and restricts tool names to a narrower pattern than the framework uses internally.
+
+Those mismatches belong in the adapter, not in `AgentEngine`.

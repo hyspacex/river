@@ -118,8 +118,14 @@ for await (const event of run) {
     case 'tool-start':
       console.log(`→ starting ${event.call.name}`)
       break
-    case 'tool-finished':
+    case 'tool-result':
       console.log(`← finished ${event.call.name}: ${event.message.content}`)
+      break
+    case 'tool-error':
+      console.log(`× ${event.call.name} failed: ${event.message.content}`)
+      break
+    case 'tool-denied':
+      console.log(`! ${event.call.name} denied: ${event.message.content}`)
       break
     case 'context-compacted':
       console.log(`~ compacted context with strategy=${event.strategy}`)

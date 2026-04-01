@@ -1,125 +1,90 @@
-# Tiny Agent Framework
+# River
 
-This is a small, generic agent runtime distilled from the strongest design ideas in a much larger coding-agent CLI codebase. The goal is not to clone that product. The goal is to keep the good instincts:
+River is a tiny agent framework for building tool-using LLM runtimes without dragging in a full product stack. The repo keeps the parts that generalize well from larger coding-agent systems:
 
-- deterministic prompt and tool assembly
-- lazy tool activation for large tool catalogs
-- context pressure valves instead of one giant truncation step
+- metadata-rich tools instead of bare function calls
+- lazy tool discovery for large catalogs
+- transcript normalization before model calls
+- layered context compaction instead of one blunt truncation step
 - explicit permission policy
-- concurrency-aware tool execution
-- bounded recovery paths for context overflow and output truncation
-- a clean separation between session state, runtime, and UI
+- bounded recovery for context overflow and output truncation
 
-The result is a framework that stays simple in the spirit of Pi: a tiny core, optional behaviors, and extension points instead of a giant monolith.
+The package in this repository is currently named `tiny-agent-framework` and remains `"private": true` in `package.json`. The repository is public; the package is not published to npm.
 
-## What was learned from the source
+## What is in the repo
 
-The biggest lesson is that robustness does **not** come from a smarter main loop. It comes from a handful of careful invariants around the loop.
+River is intentionally small:
 
-### 1. The tool contract is richer than "function calling"
-The source treats a tool as execution + policy + prompt surface + UI metadata + scheduling hints. That is why this framework keeps:
+- `AgentEngine` orchestrates the model loop and session lifecycle.
+- `ToolRegistry` keeps tool assembly deterministic and supports deferred tool loading.
+- `ToolExecutor` handles permission checks, validation, and concurrency-aware execution.
+- `ContextManager` normalizes history, budgets tool output, micro-compacts older results, and falls back to summary compaction.
+- `RecoveryManager` keeps retries explicit and bounded.
+- `BedrockConverseModel` shows how to adapt a real provider without leaking provider quirks into the core runtime.
 
-- `readOnly`, `destructive`, `requiresUserInteraction`
-- `concurrencySafe`
-- `deferred` and `alwaysLoad`
-- `maxResultChars`
-- `validate()` and `checkPermission()`
+## Getting started
 
-A generic agent benefits from the same metadata even outside coding tasks.
+River targets Node.js 18+ and uses ESM.
 
-### 2. Tool discovery should be lazy
-When the tool set gets large, do not dump every schema into the initial context. This framework includes a built-in `tool.search` capability that exposes only deferred tool names first, then loads full schemas when the model asks for them.
-
-### 3. Raw transcript is not model transcript
-The source normalizes messages aggressively before each API request. This framework keeps a smaller version of that idea:
-
-- strip UI-only messages
-- strip empty assistant messages
-- merge adjacent user messages
-- compact older tool results before they dominate context
-
-### 4. Context management should be layered
-The source uses several pressure valves. This framework keeps the same structure in miniature:
-
-- persist oversized tool output to disk and replace it with a stable preview
-- enforce an aggregate tool-result budget
-- micro-compact older compactable tool results
-- summarize older context when the transcript still gets too large
-
-### 5. Prompt assembly should be stable
-The source is very deliberate about keeping cache-stable prompt sections separate from runtime-varying sections. This framework does the same with a static prompt prefix and a dynamic tail separated by a boundary marker.
-
-### 6. Recovery needs a state machine, not ad hoc retries
-The source has explicit paths for prompt-too-long, output truncation, stop-hook loops, and similar failure modes. This framework keeps two recoveries:
-
-- context overflow → inject a synthetic recovery note and compact
-- max output tokens → first escalate the output cap once, then inject a continuation note
-
-Both are bounded.
-
-## Framework shape
-
-```txt
-src/
-  agent.js         main orchestration loop
-  context.js       normalization, budgets, micro-compaction, summarization
-  executor.js      permission-aware tool execution and concurrency batching
-  messages.js      transcript helpers
-  model.js         provider interface + scripted model for tests/demos
-  policy.js        permission policy
-  prompt.js        cache-stable prompt assembly
-  recovery.js      bounded recovery manager
-  registry.js      deterministic registry + deferred-tool discovery
-  storage.js       large tool result offloading
-  tool.js          tool contract
+```bash
+npm install
+npm test
+npm run demo
 ```
 
-## Design choices that were intentionally kept
+The demo uses a scripted model, so it runs without external credentials.
 
-The framework preserves the following ideas from the source architecture:
+### Run the Bedrock example
 
-- tools are sorted deterministically
-- deferred tools do not enter context until discovered
-- old tool outputs are a first-class compaction target
-- session state is separate from UI
-- permission checks are policy-driven
-- concurrency is tool-aware instead of "parallel everything"
-- recovery behavior is explicit and bounded
+Install dependencies, then provide AWS credentials plus the two runtime variables used by the example:
 
-## Design choices that were intentionally dropped
+```bash
+export AWS_REGION=us-east-1
+export BEDROCK_MODEL_ID=anthropic.claude-3-5-sonnet-20241022-v2:0
+npm run demo:bedrock -- "What is 12 * (7 + 1)? Use tools if needed."
+```
 
-To keep the core small, this version leaves out product-specific complexity:
+The Bedrock adapter loads `@aws-sdk/client-bedrock-runtime` lazily, so the framework core still stays provider-agnostic.
 
-- no product UI or terminal rendering layer
-- no feature-flag system
-- no MCP integration
-- no custom hook lifecycle yet
-- no provider SDK zoo yet beyond the first Bedrock adapter
-- no coding-specific assumptions in the core
-
-Those can all be added as outer layers.
-
-## Quick example
+## Quick start
 
 ```js
-import { AgentEngine, ScriptedModel, ToolRegistry, defineTool } from './src/index.js'
+import {
+  AgentEngine,
+  ScriptedModel,
+  ToolRegistry,
+  defineTool,
+} from './src/index.js'
 
 const calculator = defineTool({
   name: 'calculator',
   description: 'Evaluate arithmetic expressions.',
+  searchHint: 'math arithmetic numbers',
   deferred: true,
   readOnly: true,
   concurrencySafe: true,
   inputSchema: {
     type: 'object',
-    properties: { expression: { type: 'string' } },
+    properties: {
+      expression: { type: 'string' },
+    },
     required: ['expression'],
   },
   validate(input) {
-    if (typeof input.expression !== 'string') throw new Error('expression is required')
+    if (typeof input.expression !== 'string') {
+      throw new Error('expression is required')
+    }
   },
   execute({ input }) {
-    return { content: `Result: ${Function(`return (${input.expression})`)()}` }
+    if (!/^[0-9+\-*/ ().]+$/.test(input.expression)) {
+      throw new Error('Only basic arithmetic is allowed.')
+    }
+
+    const value = Function(`"use strict"; return (${input.expression})`)()
+    return {
+      content: `Result: ${value}`,
+      data: { value },
+    }
   },
 })
 
@@ -127,115 +92,140 @@ const registry = new ToolRegistry([calculator])
 
 const model = new ScriptedModel([
   {
-    text: 'Need the calculator schema first.',
+    text: 'I need the calculator schema first.',
     toolCalls: [{ id: '1', name: 'tool.search', input: { query: 'math' } }],
     stopReason: 'tool_use',
   },
   {
-    text: 'Now I can use calculator.',
-    toolCalls: [{ id: '2', name: 'calculator', input: { expression: '2 + 2' } }],
+    text: 'Now I can calculate it.',
+    toolCalls: [{ id: '2', name: 'calculator', input: { expression: '2 * (3 + 4)' } }],
     stopReason: 'tool_use',
   },
-  { text: 'The answer is 4.', stopReason: 'end_turn' },
+  {
+    text: 'The answer is 14.',
+    stopReason: 'end_turn',
+  },
 ])
 
 const agent = new AgentEngine({ model, registry })
 
-for await (const event of agent.run('What is 2 + 2?')) {
-  console.log(event.type)
+for await (const event of agent.run('What is 2 * (3 + 4)?')) {
+  if (event.type === 'message') {
+    console.log(`[${event.message.role}] ${event.message.content}`)
+  }
+
+  if (event.type === 'tool-result') {
+    console.log(`${event.call.name}: ${event.message.content}`)
+  }
 }
 ```
 
-There is also a runnable demo in `src/examples/demo.js`.
+Two details matter here:
 
-## Built-in provider: Amazon Bedrock
+- `tool.search` is injected automatically if the registry does not already include it.
+- Deferred tools stay out of the model-facing tool list until the model discovers them.
 
-The framework now ships with a real provider adapter: `BedrockConverseModel`. It targets Bedrock's `Converse` API and keeps the core model contract unchanged.
+## Default runtime behavior
 
-```js
-import { AgentEngine, BedrockConverseModel, ToolRegistry, defineTool } from './src/index.js'
+| Component | Default behavior |
+| --- | --- |
+| `ToolRegistry` | Sorts tools by name for deterministic assembly. |
+| `AgentEngine` | Adds `tool.search` automatically and stores sessions under `.tiny-agent/` by default. |
+| `RiskAwarePolicy` | Auto-approves read-only tools, asks before destructive tools, and asks before tools that require user interaction. |
+| `ContextManager` | Applies a stable tool-result budget, micro-compacts older tool outputs, and summarizes old context only when needed. |
+| `RecoveryManager` | Retries once on context overflow and handles `max_output_tokens` with one output-cap escalation before continuation notes. |
 
-const searchTool = defineTool({
-  name: 'web.search',
-  description: 'Search a knowledge source for a query.',
-  deferred: true,
-  readOnly: true,
-  inputSchema: {
-    type: 'object',
-    properties: {
-      query: { type: 'string' },
-    },
-    required: ['query'],
-  },
-  async execute({ input }) {
-    return {
-      content: `Pretend search results for: ${input.query}`,
-      data: { hits: [] },
-    }
-  },
-})
+## Core ideas
 
-const agent = new AgentEngine({
-  model: new BedrockConverseModel({
-    modelId: process.env.BEDROCK_MODEL_ID,
-    region: process.env.AWS_REGION,
-    temperature: 0.2,
-  }),
-  registry: new ToolRegistry([searchTool]),
-})
+### 1. Tools should carry policy and execution metadata
+
+River tools are more than `execute(input)`. A tool can declare:
+
+- `readOnly`, `destructive`, `requiresUserInteraction`
+- `concurrencySafe`
+- `deferred` and `alwaysLoad`
+- `maxResultChars`
+- `compactable`
+- `validate()` and `checkPermission()`
+
+That keeps permissioning, prompt exposure, and execution behavior attached to the tool definition instead of scattering them across the runtime.
+
+### 2. Discovery should be lazy
+
+Large tool catalogs destroy context efficiency if every schema is always present. River treats deferred tools as first-class and exposes a small built-in `tool.search` tool so the model can request full schemas only when needed.
+
+### 3. Raw transcript and model transcript are different things
+
+The engine stores a raw session transcript, but normalizes messages before each model call:
+
+- UI-only messages are stripped.
+- Empty assistant messages are removed unless they carry tool calls or preserved provider payload.
+- Adjacent user messages are merged.
+- Older tool results are the first compaction target.
+
+### 4. Recovery should be explicit and finite
+
+Instead of ad hoc retries, River models recovery as a bounded state machine:
+
+- context overflow injects a synthetic recovery note and retries
+- output truncation first escalates the output cap, then injects a continuation note
+- exhausted recovery paths emit explicit terminal events
+
+## Session storage
+
+By default, `AgentEngine` stores runtime artifacts under `.tiny-agent/` in the current working directory:
+
+- one `session_*` directory per session
+- a `tool-results/` directory when large tool outputs are persisted to disk
+
+Large tool outputs are replaced in the transcript with a stable preview block that points at the saved file. This keeps the transcript usable without discarding the full output.
+
+## Bedrock support
+
+`BedrockConverseModel` adapts Amazon Bedrock's `Converse` API to the framework contract. The adapter handles:
+
+- separate Bedrock `system` prompts
+- folding tool results back into `user` messages as Bedrock `toolResult` blocks
+- deterministic aliasing for framework tool names that do not satisfy Bedrock's naming rules
+- normalization of provider stop reasons and errors into the framework recovery flow
+- preservation of raw Bedrock assistant payloads in transcript metadata for replay-sensitive turns
+
+If you deliberately enable reasoning modes that require exact replay of prior provider messages, be conservative with aggressive history rewriting because summary compaction changes old context by design.
+
+## Repository layout
+
+```txt
+src/
+  agent.js
+  context.js
+  executor.js
+  messages.js
+  model.js
+  policy.js
+  prompt.js
+  recovery.js
+  registry.js
+  storage.js
+  tool.js
+  providers/bedrock.js
+  examples/
+tests/
+docs/
 ```
 
-### Why Bedrock needs a thin translation layer
+## Further reading
 
-Bedrock's `Converse` API is close to the framework's internal model contract, but not identical. The adapter handles the important impedance mismatches for you:
+- [Runtime guide](./docs/runtime-guide.md)
+- [Reverse-engineering notes](./docs/reverse-engineering-notes.md)
 
-- system prompts are sent in Bedrock's separate `system` field
-- tool results are folded back into `user` messages as `toolResult` blocks
-- Bedrock tool names have stricter naming rules, so framework tool names are aliased deterministically and mapped back on the way out
-- `tool.search` exact-name queries are translated between framework names and Bedrock-safe aliases
-- Bedrock stop reasons like `max_tokens` are normalized to the framework's recovery flow
-- raw Bedrock assistant message payloads are preserved in transcript metadata so future turns can replay provider-specific blocks
+## Non-goals
 
-There is also a Bedrock example in `src/examples/bedrock.js`.
+River is intentionally not a full product shell. It does not currently include:
 
-### Bedrock caveat
+- a UI or terminal renderer
+- MCP integration
+- a large provider SDK matrix
+- hook/plugin infrastructure
+- coding-specific assumptions in the core runtime
 
-If you deliberately enable Bedrock reasoning modes that require exact replay of prior messages, avoid aggressive history rewriting. This framework preserves raw Bedrock assistant payloads, but summary-based compaction still changes older context by design.
-
-## How to extend it
-
-A good next step is to keep the core exactly as it is and add thin outer layers:
-
-1. Provider adapters:
-   - `OpenAIResponsesClient`
-   - `AnthropicMessagesClient`
-   - `GeminiModelClient`
-
-2. Hook layer:
-   - pre-model
-   - pre-tool
-   - post-tool
-   - on-recovery
-   - on-compaction
-
-3. Better summarization:
-   - swap the heuristic summarizer for an LLM summarizer or structured memory store
-
-4. Policy escalation:
-   - replace `ask` decisions with a callback into your CLI, web app, or orchestrator
-
-5. Extension loading:
-   - load tools and policies from files, skills, or packages
-
-## Why this is generic instead of coding-specific
-
-The core never assumes files, git, shell, code edits, or repositories. The only coding-agent ideas that survive are the ones that generalize well:
-
-- metadata-rich tools
-- lazy tool catalogs
-- durable session state
-- compactable transcripts
-- bounded recovery
-- deterministic prompt construction
-
-That is the part worth borrowing.
+Those can be added as outer layers if you need them, but the current repo is optimized for a small, inspectable core.
