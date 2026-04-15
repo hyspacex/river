@@ -36,6 +36,7 @@ export class AgentEngine {
     this.contextManager = options.contextManager ?? new ContextManager()
     this.executor = options.executor ?? new ToolExecutor()
     this.recovery = options.recovery ?? new RecoveryManager()
+    this.permissionResolver = options.permissionResolver
     this.baseDir = options.baseDir ?? join(process.cwd(), '.tiny-agent')
   }
 
@@ -67,6 +68,7 @@ export class AgentEngine {
     const session = options.session ?? (await this.createSession())
     const abortController = options.abortController ?? new AbortController()
     const resultStore = new ToolResultStore(session.sessionDir)
+    const permissionResolver = options.permissionResolver ?? this.permissionResolver
 
     const userMessage = createMessage('user', input)
     session.messages.push(userMessage)
@@ -88,13 +90,21 @@ export class AgentEngine {
       const loadedTools = this.registry.listLoaded(session.discoveredTools)
       const systemMessage = createMessage('system', prompt.text, {
         synthetic: true,
-        meta: { prompt: true },
+        meta: {
+          prompt: true,
+          staticPrompt: prompt.staticPrompt,
+          dynamicPrompt: prompt.dynamicPrompt,
+        },
       })
 
       let response
       try {
         response = await this.model.complete({
           messages: [systemMessage, ...prepared.messages],
+          systemPrompt: {
+            staticPrompt: prompt.staticPrompt,
+            dynamicPrompt: prompt.dynamicPrompt,
+          },
           tools: loadedTools,
           allTools: this.registry.list(),
           maxOutputTokens: this.recovery.getMaxOutputTokens(session),
@@ -147,6 +157,7 @@ export class AgentEngine {
           session,
           registry: this.registry,
           policy: this.policy,
+          permissionResolver,
           abortSignal: abortController.signal,
           abortController,
           resultStore,

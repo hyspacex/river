@@ -278,11 +278,27 @@ export function toBedrockConversation(messages = [], options = {}) {
   const toolNameMap = options.toolNameMap ?? buildBedrockToolNameMap(options.allTools ?? options.tools ?? [])
   const system = []
   const conversation = []
+  const enablePromptCaching = Boolean(options.enablePromptCaching)
 
   for (let index = 0; index < messages.length; index += 1) {
     const message = messages[index]
 
     if (message.role === 'system') {
+      if (
+        enablePromptCaching &&
+        typeof message.meta?.staticPrompt === 'string' &&
+        typeof message.meta?.dynamicPrompt === 'string'
+      ) {
+        const staticText = replaceToolNamesInText(message.meta.staticPrompt, toolNameMap)
+        const dynamicText = replaceToolNamesInText(message.meta.dynamicPrompt, toolNameMap)
+        if (staticText) {
+          system.push({ text: staticText })
+          system.push({ cachePoint: { type: 'default' } })
+        }
+        if (dynamicText) system.push({ text: dynamicText })
+        continue
+      }
+
       const text = replaceToolNamesInText(message.content ?? '', toolNameMap)
       if (text) {
         system.push({ text })
@@ -452,6 +468,7 @@ export class BedrockConverseModel {
     this.outputConfig = options.outputConfig
     this.maxToolResultJsonChars =
       options.maxToolResultJsonChars ?? DEFAULT_MAX_TOOL_RESULT_JSON_CHARS
+    this.enablePromptCaching = Boolean(options.enablePromptCaching)
   }
 
   async getClient() {
@@ -489,6 +506,7 @@ export class BedrockConverseModel {
       allTools,
       toolNameMap,
       maxToolResultJsonChars: this.maxToolResultJsonChars,
+      enablePromptCaching: this.enablePromptCaching,
     })
 
     const params = {

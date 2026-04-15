@@ -1,5 +1,13 @@
 export const DYNAMIC_BOUNDARY = '<!-- DYNAMIC-CONTEXT-BOUNDARY -->'
 
+/**
+ * Builds a two-section system prompt. The static section is intended to be
+ * stable across turns and sessions (identity, guidance) and is therefore the
+ * natural prompt-cache breakpoint. The dynamic section carries per-session
+ * context that shifts every turn (session id, deferred tool list, etc).
+ * Providers that support prompt caching (e.g. Bedrock with `enablePromptCaching`)
+ * insert a cache breakpoint between the two.
+ */
 export class PromptBuilder {
   constructor(options = {}) {
     this.identity = options.identity ?? 'You are a capable, generic, tool-using agent.'

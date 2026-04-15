@@ -188,6 +188,84 @@ test('Bedrock adapter normalizes max_tokens and forwards params through sendConv
   assert.equal(result.stopReason, 'max_output_tokens')
 })
 
+test('Bedrock adapter inserts a cachePoint between static and dynamic prompt when caching is enabled', async () => {
+  let capturedParams
+  const model = new BedrockConverseModel({
+    modelId: 'amazon.nova-lite-v1:0',
+    enablePromptCaching: true,
+    sendConverse: async params => {
+      capturedParams = params
+      return {
+        stopReason: 'end_turn',
+        output: { message: { role: 'assistant', content: [{ text: 'hi' }] } },
+      }
+    },
+  })
+
+  const systemMessage = createMessage('system', 'full prompt text', {
+    synthetic: true,
+    meta: {
+      prompt: true,
+      staticPrompt: 'You are a helpful agent.',
+      dynamicPrompt: 'Session id: abc\nDeferred tools: none',
+    },
+  })
+
+  await model.complete({
+    messages: [systemMessage, createMessage('user', 'hello')],
+    systemPrompt: {
+      staticPrompt: 'You are a helpful agent.',
+      dynamicPrompt: 'Session id: abc\nDeferred tools: none',
+    },
+    tools: [],
+    allTools: [],
+    maxOutputTokens: 100,
+  })
+
+  const system = capturedParams.system
+  assert.equal(system.length, 3)
+  assert.equal(system[0].text, 'You are a helpful agent.')
+  assert.deepEqual(system[1], { cachePoint: { type: 'default' } })
+  assert.equal(system[2].text, 'Session id: abc\nDeferred tools: none')
+})
+
+test('Bedrock adapter does not emit a cachePoint when caching is disabled (default)', async () => {
+  let capturedParams
+  const model = new BedrockConverseModel({
+    modelId: 'amazon.nova-lite-v1:0',
+    sendConverse: async params => {
+      capturedParams = params
+      return {
+        stopReason: 'end_turn',
+        output: { message: { role: 'assistant', content: [{ text: 'hi' }] } },
+      }
+    },
+  })
+
+  const systemMessage = createMessage('system', 'the whole system prompt', {
+    synthetic: true,
+    meta: {
+      prompt: true,
+      staticPrompt: 'You are a helpful agent.',
+      dynamicPrompt: 'Session id: abc',
+    },
+  })
+
+  await model.complete({
+    messages: [systemMessage, createMessage('user', 'hello')],
+    tools: [],
+    allTools: [],
+    maxOutputTokens: 100,
+  })
+
+  const system = capturedParams.system
+  assert.equal(system.length, 1)
+  assert.equal(system[0].text, 'the whole system prompt')
+  for (const block of system) {
+    assert.equal(block.cachePoint, undefined)
+  }
+})
+
 test('Bedrock parser surfaces model context overflow as ContextOverflowError', async () => {
   assert.throws(
     () =>

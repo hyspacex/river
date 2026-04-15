@@ -38,6 +38,7 @@ import { stableStringify } from './utils.js'
  * @property {number=} maxResultChars
  * @property {boolean=} compactable
  * @property {boolean=} cancelSiblingsOnError
+ * @property {number=} timeoutMs
  * @property {(input: any) => void=} validate
  * @property {(args: { input: any, session: import('./agent.js').AgentSession }) => Promise<ToolDecision>|ToolDecision=} checkPermission
  * @property {(context: ToolExecutionContext) => Promise<ToolResult>|ToolResult} execute

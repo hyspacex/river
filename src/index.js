@@ -1,6 +1,6 @@
 export { AgentEngine } from './agent.js'
 export { ContextManager, HeuristicSummarizer } from './context.js'
-export { ToolExecutor } from './executor.js'
+export { ToolExecutor, ToolTimeoutError } from './executor.js'
 export { createMessage, normalizeMessagesForModel } from './messages.js'
 export { ContextOverflowError, ModelError, RateLimitError, ScriptedModel } from './model.js'
 export { RiskAwarePolicy, PermissionPolicy } from './policy.js'
